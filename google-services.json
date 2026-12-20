@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "301068282518",
+    "project_id": "pdfmergerpro",
+    "storage_bucket": "pdfmergerpro.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:301068282518:android:607245ed35f3ff52e970b7",
+        "android_client_info": {
+          "package_name": "com.example.pdfmergerpro"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyD-IXGoFg65BgCuAodv5B2HN5MFVopNHhY"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
