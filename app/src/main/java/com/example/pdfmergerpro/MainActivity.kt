@@ -9,7 +9,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import android.content.Intent
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -36,10 +42,12 @@ fun App() {
     val ctx = LocalContext.current
     var loggedIn by remember { mutableStateOf(Backend.ready(ctx) && Backend.loggedIn) }
     var screen by remember { mutableStateOf<Boolean?>(null) } // null=home, false=merge, true=carbon
+    var admin by remember { mutableStateOf(false) }
     val s = screen
     if (!Backend.ready(ctx)) SetupNeeded()
     else if (!loggedIn) AuthScreen { loggedIn = true }
-    else if (s == null) Home(onPick = { screen = it }, onLogout = { Backend.logout(); loggedIn = false })
+    else if (admin) AdminScreen { admin = false }
+    else if (s == null) Home(onPick = { screen = it }, onAdmin = { admin = true }, onLogout = { Backend.logout(); loggedIn = false })
     else MergeScreen(carbon = s) { screen = null }
 }
 
@@ -123,7 +131,7 @@ fun AuthScreen(onDone: () -> Unit) {
 }
 
 @Composable
-fun Home(onPick: (Boolean) -> Unit, onLogout: () -> Unit) {
+fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onLogout: () -> Unit) {
     var bal by remember { mutableStateOf<Long?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var showRecharge by remember { mutableStateOf(false) }
@@ -131,7 +139,10 @@ fun Home(onPick: (Boolean) -> Unit, onLogout: () -> Unit) {
 
     Column(Modifier.fillMaxSize().padding(24.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("Wallet: ₹${bal ?: "-"}", style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Wallet: ₹${bal ?: "-"}", style = MaterialTheme.typography.titleMedium)
+                TextButton(onClick = { refresh++ }) { Text("↻") }
+            }
             TextButton(onClick = onLogout) { Text("Logout") }
         }
         Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
@@ -145,44 +156,130 @@ fun Home(onPick: (Boolean) -> Unit, onLogout: () -> Unit) {
             Button(onClick = { onPick(true) }, modifier = Modifier.fillMaxWidth().height(64.dp)) { Text("Merge PDF with Carbon Black") }
             Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = { showRecharge = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Wallet recharge") }
+            if (Backend.email.equals(Config.ADMIN_EMAIL, ignoreCase = true)) {
+                Spacer(Modifier.height(8.dp))
+                TextButton(onClick = onAdmin) { Text("Admin: pending recharge") }
+            }
         }
     }
-    if (showRecharge) RechargeDialog(onDismiss = { showRecharge = false }, onAdded = { showRecharge = false; refresh++ })
+    if (showRecharge) RechargeDialog(onDismiss = { showRecharge = false; refresh++ })
 }
 
 @Composable
-fun RechargeDialog(onDismiss: () -> Unit, onAdded: () -> Unit) {
+fun RechargeDialog(onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
+    val clip = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var amount by remember { mutableStateOf("") }
+    var utr by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var sent by remember { mutableStateOf(false) }
     var msg by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text("Wallet recharge") },
         text = {
-            Column {
-                Text("Test mode: abhi asli paisa nahi katega.")
-                Spacer(Modifier.height(8.dp))
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("1. Amount chunein (kam se kam ₹1)")
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(10, 20, 50, 100).forEach { v ->
+                        OutlinedButton(
+                            onClick = { amount = v.toString() },
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) { Text("₹$v") }
+                    }
+                }
                 OutlinedTextField(
                     value = amount, onValueChange = { amount = it.filter(Char::isDigit) }, singleLine = true,
-                    label = { Text("Amount (₹, kam se kam 1)") },
+                    label = { Text("Amount (₹)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
-                if (msg.isNotEmpty()) Text(msg)
+                Spacer(Modifier.height(8.dp))
+                Text("2. UPI se payment karein")
+                Text("UPI ID: ${Config.UPI_ID}", style = MaterialTheme.typography.titleSmall)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { clip.setText(AnnotatedString(Config.UPI_ID)); msg = "UPI ID copy ho gayi" }) { Text("Copy ID") }
+                    Button(onClick = {
+                        val a = amount.toLongOrNull() ?: 0L
+                        if (a < 1) { msg = "Pehle amount likhein" } else {
+                            val uri = Uri.parse(
+                                "upi://pay?pa=${Config.UPI_ID}&pn=${Uri.encode(Config.PAYEE_NAME)}&am=$a&cu=INR&tn=Wallet+recharge"
+                            )
+                            runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "UPI app chunein")) }
+                                .onFailure { msg = "UPI app nahi khuli. UPI ID copy karke khud payment karein." }
+                        }
+                    }) { Text("Pay with UPI") }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text("3. Payment ke baad 12 ank ka UTR / Transaction ID likhein")
+                OutlinedTextField(
+                    value = utr, onValueChange = { utr = it.filter(Char::isDigit).take(12) }, singleLine = true,
+                    label = { Text("UTR (12 ank)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                if (msg.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(msg) }
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy, onClick = {
+            TextButton(enabled = !busy && !sent, onClick = {
                 val a = amount.toLongOrNull() ?: 0L
-                if (a < 1) { msg = "Kam se kam ₹1 daalein"; return@TextButton }
+                if (a < 1) { msg = "Kam se kam ₹1 likhein"; return@TextButton }
+                if (utr.length != 12) { msg = "UTR 12 ank ka hona chahiye"; return@TextButton }
                 scope.launch {
                     busy = true
-                    try { Backend.change(a); onAdded() } catch (e: Exception) { msg = e.message ?: "Error" } finally { busy = false }
+                    try {
+                        Backend.requestTopup(a, utr); sent = true
+                        msg = "Request bhej di gayi ✓ Admin ke approve karte hi balance judega."
+                    } catch (e: Exception) { msg = e.message ?: "Error" } finally { busy = false }
                 }
-            }) { Text("Add") }
+            }) { Text("Request bhejein") }
         },
-        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } }
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Close") } }
     )
+}
+
+@Composable
+fun AdminScreen(onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var list by remember { mutableStateOf<List<Backend.Topup>>(emptyList()) }
+    var msg by remember { mutableStateOf("Loading...") }
+    var reload by remember { mutableStateOf(0) }
+    LaunchedEffect(reload) {
+        try {
+            list = Backend.pendingTopups()
+            if (list.isEmpty()) msg = "Koi pending request nahi"
+        } catch (e: Exception) { msg = "Error: ${e.message}" }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← Back") }
+            Text("Pending recharge", style = MaterialTheme.typography.titleMedium)
+            TextButton(onClick = { reload++ }) { Text("Refresh") }
+        }
+        Text("Bank/UPI app mein UTR match karne ke baad hi Approve dabayein.")
+        if (msg.isNotEmpty()) Text(msg)
+        LazyColumn(Modifier.weight(1f)) {
+            items(list) { t ->
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Text(t.email)
+                    Text("₹${t.amount}   UTR: ${t.utr}", style = MaterialTheme.typography.titleSmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            scope.launch {
+                                try { Backend.decide(t, true); msg = "Approved ✓"; reload++ } catch (e: Exception) { msg = e.message ?: "Error" }
+                            }
+                        }) { Text("Approve") }
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                try { Backend.decide(t, false); msg = "Rejected"; reload++ } catch (e: Exception) { msg = e.message ?: "Error" }
+                            }
+                        }) { Text("Reject") }
+                    }
+                    HorizontalDivider()
+                }
+            }
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -202,13 +299,12 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         if (dest != null) scope.launch {
             busy = true; progress = 0f; status = "Processing..."
-            var charged = false
             try {
-                Backend.change(-1L); charged = true // ₹1 per merge
+                if (Backend.balance() < 1) throw IllegalStateException("Balance kam hai. Pehle wallet recharge karein.")
                 PdfTools.run(ctx, files.map { it.uri }, dest, if (carbon) level else null) { progress = it }
+                Backend.change(-1L) // ₹1 sirf merge kamyab hone ke baad katta hai
                 status = "Saved successfully ✓ (₹1 wallet se kata)"
             } catch (e: Throwable) {
-                if (charged) runCatching { Backend.change(1L) } // refund on failure
                 status = "Error: ${e.message}"
             } finally { busy = false }
         }
