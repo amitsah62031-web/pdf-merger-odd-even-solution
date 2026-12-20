@@ -15,6 +15,40 @@ object Backend {
 
     val loggedIn get() = auth.currentUser != null
     fun logout() = auth.signOut()
+    val email get() = auth.currentUser?.email ?: ""
+
+    data class Topup(val id: String, val uid: String, val email: String, val amount: Long, val utr: String)
+
+    suspend fun requestTopup(amount: Long, utr: String) {
+        val u = auth.currentUser!!
+        db.collection("topups").add(
+            mapOf(
+                "uid" to u.uid, "email" to (u.email ?: ""), "amount" to amount,
+                "utr" to utr, "status" to "pending", "createdAt" to System.currentTimeMillis()
+            )
+        ).await()
+    }
+
+    suspend fun pendingTopups(): List<Topup> =
+        db.collection("topups").whereEqualTo("status", "pending").get().await().documents.map { d ->
+            Topup(d.id, d.getString("uid") ?: "", d.getString("email") ?: "",
+                d.getLong("amount") ?: 0L, d.getString("utr") ?: "")
+        }
+
+    suspend fun decide(t: Topup, approve: Boolean) {
+        val tr = db.collection("topups").document(t.id)
+        val ur = db.collection("users").document(t.uid)
+        db.runTransaction { tx ->
+            val st = tx.get(tr).getString("status")
+            if (st != "pending") throw IllegalStateException("Ye request pehle hi process ho chuki hai")
+            if (approve) {
+                val cur = tx.get(ur).getLong("balance") ?: 0L
+                tx.set(ur, mapOf("balance" to cur + t.amount), SetOptions.merge())
+            }
+            tx.update(tr, "status", if (approve) "approved" else "rejected")
+            null
+        }.await()
+    }
 
     suspend fun signUp(email: String, pass: String) {
         val r = auth.createUserWithEmailAndPassword(email.trim(), pass).await()
