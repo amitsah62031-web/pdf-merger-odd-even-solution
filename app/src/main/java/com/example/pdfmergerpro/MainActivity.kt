@@ -42,13 +42,31 @@ fun App() {
     val ctx = LocalContext.current
     var loggedIn by remember { mutableStateOf(Backend.ready(ctx) && Backend.loggedIn) }
     var screen by remember { mutableStateOf<Boolean?>(null) } // null=home, false=merge, true=carbon
-    var admin by remember { mutableStateOf(false) }
+    var adminPage by remember { mutableStateOf(0) } // 0 none, 1 recharge requests, 2 app update
+    var update by remember { mutableStateOf<Backend.UpdateInfo?>(null) }
+    var later by remember { mutableStateOf(false) }
+
+    LaunchedEffect(loggedIn) {
+        if (loggedIn && Backend.ready(ctx)) {
+            val info = runCatching { Backend.getUpdate() }.getOrNull()
+            if (info != null && info.apkUrl.isNotBlank() && info.versionCode > Backend.currentVersion(ctx)) update = info
+        }
+    }
     val s = screen
+    val u = update
+    val isAdminUser = loggedIn && Backend.email.equals(Config.ADMIN_EMAIL, ignoreCase = true)
     if (!Backend.ready(ctx)) SetupNeeded()
     else if (!loggedIn) AuthScreen { loggedIn = true }
-    else if (admin) AdminScreen { admin = false }
-    else if (s == null) Home(onPick = { screen = it }, onAdmin = { admin = true }, onLogout = { Backend.logout(); loggedIn = false })
+    else if (u != null && u.mandatory && !isAdminUser) UpdateScreen(u)
+    else if (adminPage == 1) AdminScreen { adminPage = 0 }
+    else if (adminPage == 2) AdminUpdateScreen { adminPage = 0 }
+    else if (s == null) Home(
+        onPick = { screen = it }, onAdmin = { adminPage = 1 }, onAdminUpdate = { adminPage = 2 },
+        onLogout = { Backend.logout(); loggedIn = false; update = null }
+    )
     else MergeScreen(carbon = s) { screen = null }
+
+    if (loggedIn && u != null && !u.mandatory && !later) UpdateDialog(u) { later = true }
 }
 
 @Composable
@@ -131,7 +149,7 @@ fun AuthScreen(onDone: () -> Unit) {
 }
 
 @Composable
-fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onLogout: () -> Unit) {
+fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onAdminUpdate: () -> Unit, onLogout: () -> Unit) {
     var bal by remember { mutableStateOf<Long?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var showRecharge by remember { mutableStateOf(false) }
@@ -159,6 +177,7 @@ fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onLogout: () -> Unit) {
             if (Backend.email.equals(Config.ADMIN_EMAIL, ignoreCase = true)) {
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onAdmin) { Text("Admin: pending recharge") }
+                TextButton(onClick = onAdminUpdate) { Text("Admin: app update") }
             }
         }
     }
@@ -376,5 +395,114 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
             enabled = files.size >= 1 && !busy,
             modifier = Modifier.fillMaxWidth().height(52.dp)
         ) { Text("Merge & Save (₹1)") }
+    }
+}
+
+
+fun directLink(url: String): String {
+    val m = Regex("/file/d/([^/?]+)").find(url) ?: Regex("[?&]id=([^&]+)").find(url)
+    return if (url.contains("drive.google.com") && m != null)
+        "https://drive.google.com/uc?export=download&id=${m.groupValues[1]}" else url
+}
+
+fun openLink(ctx: android.content.Context, url: String) {
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(directLink(url.trim())))) }
+}
+
+@Composable
+fun UpdateScreen(info: Backend.UpdateInfo) {
+    val ctx = LocalContext.current
+    Column(
+        Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Image(painterResource(R.drawable.logo), null, Modifier.size(110.dp))
+        Spacer(Modifier.height(16.dp))
+        Text("Update required", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(8.dp))
+        Text(info.message.ifBlank { "A new version of the app is available. Please update to continue." })
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = { openLink(ctx, info.apkUrl) }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Update now") }
+        Spacer(Modifier.height(8.dp))
+        Text("After the download finishes, open the APK file and tap Install. It will replace the old version.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+fun UpdateDialog(info: Backend.UpdateInfo, onLater: () -> Unit) {
+    val ctx = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onLater,
+        title = { Text("Update available") },
+        text = { Text(info.message.ifBlank { "A new version of the app is available." }) },
+        confirmButton = { TextButton(onClick = { openLink(ctx, info.apkUrl) }) { Text("Update now") } },
+        dismissButton = { TextButton(onClick = onLater) { Text("Later") } }
+    )
+}
+
+@Composable
+fun AdminUpdateScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var code by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var mandatory by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        runCatching { Backend.getUpdate() }.getOrNull()?.let {
+            code = it.versionCode.toString(); name = it.versionName; link = it.apkUrl
+            message = it.message; mandatory = it.mandatory
+        }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
+        TextButton(onClick = onBack) { Text("← Back") }
+        Text("App update", style = MaterialTheme.typography.titleMedium)
+        Text("Version code of this installed app: ${Backend.currentVersion(ctx)}")
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(
+            value = code, onValueChange = { code = it.filter(Char::isDigit).take(9) }, singleLine = true,
+            label = { Text("Latest version code (build number)") }, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+        )
+        OutlinedTextField(
+            value = name, onValueChange = { name = it }, singleLine = true,
+            label = { Text("Version name (optional)") }, modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = link, onValueChange = { link = it.trim() },
+            label = { Text("APK download link (Google Drive etc.)") }, modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = message, onValueChange = { message = it },
+            label = { Text("Message for users (optional)") }, modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Switch(checked = mandatory, onCheckedChange = { mandatory = it })
+            Spacer(Modifier.width(8.dp))
+            Text(if (mandatory) "Mandatory: users must update to continue" else "Optional: users can skip")
+        }
+        Spacer(Modifier.height(8.dp))
+        Button(
+            enabled = code.isNotEmpty() && link.startsWith("http"),
+            onClick = {
+                scope.launch {
+                    try {
+                        Backend.setUpdate(Backend.UpdateInfo(code.toLong(), name.trim(), link, mandatory, message.trim()))
+                        msg = "Update info saved ✓"
+                    } catch (e: Exception) { msg = e.message ?: "Error" }
+                }
+            },
+            modifier = Modifier.fillMaxWidth().height(52.dp)
+        ) { Text("Save") }
+        if (msg.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(msg) }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "To remove an update notice, set the version code equal to the installed version. Admin accounts are never blocked by a mandatory update.",
+            style = MaterialTheme.typography.bodySmall
+        )
     }
 }

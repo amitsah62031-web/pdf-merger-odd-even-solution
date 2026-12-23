@@ -19,6 +19,35 @@ object Backend {
 
     data class Topup(val id: String, val uid: String, val email: String, val amount: Long, val utr: String)
 
+    data class UpdateInfo(
+        val versionCode: Long, val versionName: String, val apkUrl: String,
+        val mandatory: Boolean, val message: String
+    )
+
+    fun currentVersion(ctx: Context): Long =
+        androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        )
+
+    suspend fun getUpdate(): UpdateInfo? {
+        val d = db.collection("config").document("update").get().await()
+        if (!d.exists()) return null
+        return UpdateInfo(
+            d.getLong("versionCode") ?: 0L, d.getString("versionName") ?: "",
+            d.getString("apkUrl") ?: "", d.getBoolean("mandatory") ?: false,
+            d.getString("message") ?: ""
+        )
+    }
+
+    suspend fun setUpdate(u: UpdateInfo) {
+        db.collection("config").document("update").set(
+            mapOf(
+                "versionCode" to u.versionCode, "versionName" to u.versionName,
+                "apkUrl" to u.apkUrl, "mandatory" to u.mandatory, "message" to u.message
+            )
+        ).await()
+    }
+
     suspend fun getUpi(): String =
         db.collection("config").document("payment").get().await()
             .getString("upi")?.takeIf { it.isNotBlank() } ?: Config.UPI_ID
