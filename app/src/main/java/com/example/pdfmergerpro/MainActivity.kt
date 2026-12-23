@@ -307,6 +307,7 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
     var progress by remember { mutableStateOf(0f) }
     var status by remember { mutableStateOf("") }
     val prefs = remember { ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) }
+    var savedUri by remember { mutableStateOf<Uri?>(null) }
     var pageNumbers by remember { mutableStateOf(prefs.getBoolean("page_numbers", false)) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -314,11 +315,12 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
     }
     val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { dest ->
         if (dest != null) scope.launch {
-            busy = true; progress = 0f; status = "Processing..."
+            busy = true; progress = 0f; savedUri = null; status = "Processing..."
             try {
                 if (Backend.balance() < 1) throw IllegalStateException("Balance kam hai. Pehle wallet recharge karein.")
                 PdfTools.run(ctx, files.map { it.uri }, dest, if (carbon) level else null, pageNumbers) { progress = it }
                 Backend.change(-1L) // ₹1 sirf merge kamyab hone ke baad katta hai
+                savedUri = dest
                 status = "Saved successfully ✓ (₹1 wallet se kata)"
             } catch (e: Throwable) {
                 status = "Error: ${e.message}"
@@ -359,6 +361,16 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
         }
         if (busy) { LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)) }
         if (status.isNotEmpty()) Text(status)
+        savedUri?.let { u ->
+            OutlinedButton(onClick = {
+                runCatching {
+                    ctx.startActivity(
+                        Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/pdf")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    )
+                }.onFailure { status = "PDF kholne ke liye koi PDF viewer app nahi mili" }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Open PDF") }
+        }
         Button(
             onClick = { saver.launch(if (carbon) "merged_clean.pdf" else "merged.pdf") },
             enabled = files.size >= 1 && !busy,
