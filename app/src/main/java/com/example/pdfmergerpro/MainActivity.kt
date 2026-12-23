@@ -170,6 +170,8 @@ fun RechargeDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val clip = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
+    var upi by remember { mutableStateOf(Config.UPI_ID) }
+    LaunchedEffect(Unit) { upi = runCatching { Backend.getUpi() }.getOrDefault(Config.UPI_ID) }
     var amount by remember { mutableStateOf("") }
     var utr by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -196,14 +198,14 @@ fun RechargeDialog(onDismiss: () -> Unit) {
                 )
                 Spacer(Modifier.height(8.dp))
                 Text("2. UPI se payment karein")
-                Text("UPI ID: ${Config.UPI_ID}", style = MaterialTheme.typography.titleSmall)
+                Text("UPI ID: ${upi}", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { clip.setText(AnnotatedString(Config.UPI_ID)); msg = "UPI ID copy ho gayi" }) { Text("Copy ID") }
+                    OutlinedButton(onClick = { clip.setText(AnnotatedString(upi)); msg = "UPI ID copy ho gayi" }) { Text("Copy ID") }
                     Button(onClick = {
                         val a = amount.toLongOrNull() ?: 0L
                         if (a < 1) { msg = "Pehle amount likhein" } else {
                             val uri = Uri.parse(
-                                "upi://pay?pa=${Config.UPI_ID}&pn=${Uri.encode(Config.PAYEE_NAME)}&am=$a&cu=INR&tn=Wallet+recharge"
+                                "upi://pay?pa=${upi}&pn=${Uri.encode(Config.PAYEE_NAME)}&am=$a&cu=INR&tn=Wallet+recharge"
                             )
                             runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "UPI app chunein")) }
                                 .onFailure { msg = "UPI app nahi khuli. UPI ID copy karke khud payment karein." }
@@ -244,10 +246,12 @@ fun AdminScreen(onBack: () -> Unit) {
     var list by remember { mutableStateOf<List<Backend.Topup>>(emptyList()) }
     var msg by remember { mutableStateOf("Loading...") }
     var reload by remember { mutableStateOf(0) }
+    var upi by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) { upi = runCatching { Backend.getUpi() }.getOrDefault(Config.UPI_ID) }
     LaunchedEffect(reload) {
         try {
             list = Backend.pendingTopups()
-            if (list.isEmpty()) msg = "Koi pending request nahi"
+            msg = if (list.isEmpty()) "Koi pending request nahi" else ""
         } catch (e: Exception) { msg = "Error: ${e.message}" }
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -256,6 +260,16 @@ fun AdminScreen(onBack: () -> Unit) {
             Text("Pending recharge", style = MaterialTheme.typography.titleMedium)
             TextButton(onClick = { reload++ }) { Text("Refresh") }
         }
+        OutlinedTextField(
+            value = upi, onValueChange = { upi = it.trim() }, singleLine = true,
+            label = { Text("Recharge UPI ID (users ko yahi dikhegi)") }, modifier = Modifier.fillMaxWidth()
+        )
+        Button(enabled = upi.contains("@"), onClick = {
+            scope.launch {
+                try { Backend.setUpi(upi); msg = "UPI ID update ho gayi ✓" } catch (e: Exception) { msg = e.message ?: "Error" }
+            }
+        }) { Text("UPI ID save karein") }
+        Spacer(Modifier.height(8.dp))
         Text("Bank/UPI app mein UTR match karne ke baad hi Approve dabayein.")
         if (msg.isNotEmpty()) Text(msg)
         LazyColumn(Modifier.weight(1f)) {
@@ -292,6 +306,8 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
     var status by remember { mutableStateOf("") }
+    val prefs = remember { ctx.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE) }
+    var pageNumbers by remember { mutableStateOf(prefs.getBoolean("page_numbers", false)) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         uris.forEach { files += Picked(it, PdfTools.nameOf(ctx, it)) }
@@ -301,7 +317,7 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
             busy = true; progress = 0f; status = "Processing..."
             try {
                 if (Backend.balance() < 1) throw IllegalStateException("Balance kam hai. Pehle wallet recharge karein.")
-                PdfTools.run(ctx, files.map { it.uri }, dest, if (carbon) level else null) { progress = it }
+                PdfTools.run(ctx, files.map { it.uri }, dest, if (carbon) level else null, pageNumbers) { progress = it }
                 Backend.change(-1L) // ₹1 sirf merge kamyab hone ke baad katta hai
                 status = "Saved successfully ✓ (₹1 wallet se kata)"
             } catch (e: Throwable) {
@@ -336,6 +352,10 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(8.dp))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = pageNumbers, onCheckedChange = { pageNumbers = it; prefs.edit().putBoolean("page_numbers", it).apply() }, enabled = !busy)
+            Text("Page number likhein (har page ke upar right mein)")
         }
         if (busy) { LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)) }
         if (status.isNotEmpty()) Text(status)

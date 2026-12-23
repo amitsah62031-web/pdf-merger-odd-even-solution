@@ -19,6 +19,14 @@ object Backend {
 
     data class Topup(val id: String, val uid: String, val email: String, val amount: Long, val utr: String)
 
+    suspend fun getUpi(): String =
+        db.collection("config").document("payment").get().await()
+            .getString("upi")?.takeIf { it.isNotBlank() } ?: Config.UPI_ID
+
+    suspend fun setUpi(upi: String) {
+        db.collection("config").document("payment").set(mapOf("upi" to upi.trim())).await()
+    }
+
     suspend fun requestTopup(amount: Long, utr: String) {
         val u = auth.currentUser!!
         db.collection("topups").add(

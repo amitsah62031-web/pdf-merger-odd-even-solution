@@ -13,6 +13,8 @@ import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
 import com.tom_roush.pdfbox.pdmodel.common.PDRectangle
 import com.tom_roush.pdfbox.pdmodel.graphics.image.JPEGFactory
+import com.tom_roush.pdfbox.pdmodel.font.PDType1Font
+import com.tom_roush.pdfbox.util.Matrix
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -54,25 +56,57 @@ object PdfTools {
 
     /** level == null -> plain merge, otherwise merge + ink cleaning. */
     suspend fun run(
-        ctx: Context, uris: List<Uri>, dest: Uri, level: Level?,
+        ctx: Context, uris: List<Uri>, dest: Uri, level: Level?, pageNumbers: Boolean,
         onProgress: (Float) -> Unit
     ) = withContext(Dispatchers.IO) {
         PDFBoxResourceLoader.init(ctx)
         val merged = File(ctx.cacheDir, "merged.pdf")
         val cleaned = File(ctx.cacheDir, "cleaned.pdf")
+        val numbered = File(ctx.cacheDir, "numbered.pdf")
         try {
             mergeWithBlank(ctx, uris, merged)
             onProgress(if (level == null) 0.9f else 0.3f)
-            val result = if (level == null) merged else {
+            val base = if (level == null) merged else {
                 cleanPdf(merged, cleaned, level) { onProgress(0.3f + 0.7f * it) }
                 cleaned
             }
+            val result = if (pageNumbers) { addPageNumbers(base, numbered); numbered } else base
             ctx.contentResolver.openOutputStream(dest)!!.use { o ->
                 result.inputStream().use { it.copyTo(o) }
             }
             onProgress(1f)
         } finally {
-            merged.delete(); cleaned.delete()
+            merged.delete(); cleaned.delete(); numbered.delete()
+        }
+    }
+
+    /** Har page ke upar-right corner mein 1, 2, 3... likhta hai (rotated pages par bhi visually upar-right). */
+    private fun addPageNumbers(src: File, out: File) {
+        PDDocument.load(src).use { doc ->
+            val font = PDType1Font.HELVETICA_BOLD
+            val size = 12f
+            val m = 28f
+            for (i in 0 until doc.numberOfPages) {
+                val page = doc.getPage(i)
+                val b = page.cropBox
+                val text = "${i + 1}"
+                val w = font.getStringWidth(text) / 1000f * size
+                val rot = ((page.rotation % 360) + 360) % 360
+                val (angle, x, y) = when (rot) {
+                    90 -> Triple(Math.PI / 2, b.lowerLeftX + m + size, b.upperRightY - m - w)
+                    180 -> Triple(Math.PI, b.lowerLeftX + m + w, b.lowerLeftY + m + size)
+                    270 -> Triple(-Math.PI / 2, b.upperRightX - m - size, b.lowerLeftY + m + w)
+                    else -> Triple(0.0, b.upperRightX - m - w, b.upperRightY - m - size)
+                }
+                PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                    cs.beginText()
+                    cs.setFont(font, size)
+                    cs.setTextMatrix(Matrix.getRotateInstance(angle, x, y))
+                    cs.showText(text)
+                    cs.endText()
+                }
+            }
+            doc.save(out)
         }
     }
 
