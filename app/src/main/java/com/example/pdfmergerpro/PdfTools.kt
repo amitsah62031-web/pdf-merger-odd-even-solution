@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDPage
 import com.tom_roush.pdfbox.pdmodel.PDPageContentStream
@@ -33,15 +34,19 @@ object PdfTools {
         ctx.contentResolver.query(uri, null, null, null, null)?.use { c ->
             val i = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (c.moveToFirst() && i >= 0) c.getString(i) else null
-        } ?: "file.pdf"
+        }?.trim()?.takeIf { it.isNotEmpty() } ?: (uri.lastPathSegment ?: "PDF file")
 
-    /** Merge all PDFs. Odd-page PDFs get one blank white page at the end. */
+    /** Merge all PDFs. Odd-page PDFs get one blank white page at the end. Data disk par rehta hai, RAM par nahi. */
     private fun mergeWithBlank(ctx: Context, uris: List<Uri>, out: File) {
-        val dest = PDDocument()
+        val dest = PDDocument(MemoryUsageSetting.setupTempFileOnly())
         val sources = mutableListOf<PDDocument>()
+        val tmps = mutableListOf<File>()
         try {
             for (u in uris) {
-                val doc = ctx.contentResolver.openInputStream(u)!!.use { PDDocument.load(it) }
+                val tmp = File.createTempFile("src", ".pdf", ctx.cacheDir)
+                tmps += tmp
+                ctx.contentResolver.openInputStream(u)!!.use { i -> tmp.outputStream().use { o -> i.copyTo(o) } }
+                val doc = PDDocument.load(tmp, MemoryUsageSetting.setupTempFileOnly())
                 sources += doc // must stay open until dest.save()
                 val n = doc.numberOfPages
                 for (i in 0 until n) dest.importPage(doc.getPage(i))
@@ -51,6 +56,7 @@ object PdfTools {
         } finally {
             sources.forEach { runCatching { it.close() } }
             runCatching { dest.close() }
+            tmps.forEach { it.delete() }
         }
     }
 
@@ -60,6 +66,7 @@ object PdfTools {
         onProgress: (Float) -> Unit
     ) = withContext(Dispatchers.IO) {
         PDFBoxResourceLoader.init(ctx)
+        System.setProperty("java.io.tmpdir", ctx.cacheDir.absolutePath)
         val merged = File(ctx.cacheDir, "merged.pdf")
         val cleaned = File(ctx.cacheDir, "cleaned.pdf")
         val numbered = File(ctx.cacheDir, "numbered.pdf")
@@ -82,7 +89,7 @@ object PdfTools {
 
     /** Har page ke upar-right corner mein 1, 2, 3... likhta hai (rotated pages par bhi visually upar-right). */
     private fun addPageNumbers(src: File, out: File) {
-        PDDocument.load(src).use { doc ->
+        PDDocument.load(src, MemoryUsageSetting.setupTempFileOnly()).use { doc ->
             val font = PDType1Font.HELVETICA_BOLD
             val size = 12f
             val m = 28f
@@ -113,7 +120,7 @@ object PdfTools {
     private fun cleanPdf(src: File, out: File, level: Level, onProgress: (Float) -> Unit) {
         val pfd = ParcelFileDescriptor.open(src, ParcelFileDescriptor.MODE_READ_ONLY)
         PdfRenderer(pfd).use { r ->
-            PDDocument().use { doc ->
+            PDDocument(MemoryUsageSetting.setupTempFileOnly()).use { doc ->
                 for (i in 0 until r.pageCount) {
                     r.openPage(i).use { page ->
                         val wPt = page.width
