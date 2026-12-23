@@ -54,9 +54,9 @@ fun App() {
 @Composable
 fun SetupNeeded() {
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
-        Text("Setup baaki hai", style = MaterialTheme.typography.headlineSmall)
+        Text("Setup required", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(12.dp))
-        Text("Login ke liye Firebase chahiye. google-services.json file app folder mein daal kar app dobara build karein.")
+        Text("Firebase is required for login. Add the google-services.json file to the app folder and rebuild the app.")
     }
 }
 
@@ -77,7 +77,7 @@ fun AuthScreen(onDone: () -> Unit) {
         Image(painterResource(R.drawable.logo), null, Modifier.size(110.dp))
         Spacer(Modifier.height(12.dp))
         Text(
-            when (mode) { 0 -> "Login"; 1 -> "Naya account banayein"; else -> "Password bhool gaye?" },
+            when (mode) { 0 -> "Login"; 1 -> "Create new account"; else -> "Forgot your password?" },
             style = MaterialTheme.typography.headlineSmall
         )
         Spacer(Modifier.height(16.dp))
@@ -108,24 +108,24 @@ fun AuthScreen(onDone: () -> Unit) {
                         when (mode) {
                             0 -> { Backend.login(email, pass); onDone() }
                             1 -> {
-                                if (pass.length < 6) throw IllegalArgumentException("Password kam se kam 6 akshar ka rakhein")
+                                if (pass.length < 6) throw IllegalArgumentException("Password must be at least 6 characters")
                                 Backend.signUp(email, pass); onDone()
                             }
-                            else -> { Backend.reset(email); msg = "Password reset link email par bhej diya gaya hai. Spam folder bhi dekhein." }
+                            else -> { Backend.reset(email); msg = "Password reset link sent to your email. Please check your spam folder too." }
                         }
                     } catch (e: Exception) {
-                        msg = e.message ?: "Kuch galat hua"
+                        msg = e.message ?: "Something went wrong"
                     } finally { busy = false }
                 }
             }
-        ) { Text(when (mode) { 0 -> "Login"; 1 -> "Account banayein"; else -> "Reset link bhejein" }) }
+        ) { Text(when (mode) { 0 -> "Login"; 1 -> "Create account"; else -> "Send reset link" }) }
         if (msg.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(msg) }
         Spacer(Modifier.height(8.dp))
         if (mode == 0) {
             TextButton(onClick = { mode = 2; msg = "" }) { Text("Forgot password?") }
-            TextButton(onClick = { mode = 1; msg = "" }) { Text("Naya account banayein") }
+            TextButton(onClick = { mode = 1; msg = "" }) { Text("Create new account") }
         } else {
-            TextButton(onClick = { mode = 0; msg = "" }) { Text("← Login par wapas") }
+            TextButton(onClick = { mode = 0; msg = "" }) { Text("← Back to Login") }
         }
     }
 }
@@ -149,7 +149,7 @@ fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onLogout: () -> Unit) {
             Image(painterResource(R.drawable.logo), null, Modifier.size(120.dp))
             Spacer(Modifier.height(8.dp))
             Text("PDF Merger Pro", style = MaterialTheme.typography.headlineMedium)
-            Text("Har merge par ₹1 wallet se katega")
+            Text("₹1 is deducted from your wallet for each merge")
             Spacer(Modifier.height(24.dp))
             Button(onClick = { onPick(false) }, modifier = Modifier.fillMaxWidth().height(64.dp)) { Text("Merge PDF") }
             Spacer(Modifier.height(16.dp))
@@ -182,7 +182,7 @@ fun RechargeDialog(onDismiss: () -> Unit) {
         title = { Text("Wallet recharge") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("1. Amount chunein (kam se kam ₹1)")
+                Text("1. Choose amount (minimum ₹1)")
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf(10, 20, 50, 100).forEach { v ->
                         OutlinedButton(
@@ -197,26 +197,26 @@ fun RechargeDialog(onDismiss: () -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 Spacer(Modifier.height(8.dp))
-                Text("2. UPI se payment karein")
+                Text("2. Pay using UPI")
                 Text("UPI ID: ${upi}", style = MaterialTheme.typography.titleSmall)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { clip.setText(AnnotatedString(upi)); msg = "UPI ID copy ho gayi" }) { Text("Copy ID") }
+                    OutlinedButton(onClick = { clip.setText(AnnotatedString(upi)); msg = "UPI ID copied" }) { Text("Copy ID") }
                     Button(onClick = {
                         val a = amount.toLongOrNull() ?: 0L
-                        if (a < 1) { msg = "Pehle amount likhein" } else {
+                        if (a < 1) { msg = "Enter the amount first" } else {
                             val uri = Uri.parse(
                                 "upi://pay?pa=${upi}&pn=${Uri.encode(Config.PAYEE_NAME)}&am=$a&cu=INR&tn=Wallet+recharge"
                             )
-                            runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "UPI app chunein")) }
-                                .onFailure { msg = "UPI app nahi khuli. UPI ID copy karke khud payment karein." }
+                            runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), "Choose a UPI app")) }
+                                .onFailure { msg = "Could not open a UPI app. Copy the UPI ID and pay manually." }
                         }
                     }) { Text("Pay with UPI") }
                 }
                 Spacer(Modifier.height(8.dp))
-                Text("3. Payment ke baad 12 ank ka UTR / Transaction ID likhein")
+                Text("3. After paying, enter the 12-digit UTR / Transaction ID")
                 OutlinedTextField(
                     value = utr, onValueChange = { utr = it.filter(Char::isDigit).take(12) }, singleLine = true,
-                    label = { Text("UTR (12 ank)") },
+                    label = { Text("UTR (12 digits)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                 )
                 if (msg.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(msg) }
@@ -225,16 +225,16 @@ fun RechargeDialog(onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(enabled = !busy && !sent, onClick = {
                 val a = amount.toLongOrNull() ?: 0L
-                if (a < 1) { msg = "Kam se kam ₹1 likhein"; return@TextButton }
-                if (utr.length != 12) { msg = "UTR 12 ank ka hona chahiye"; return@TextButton }
+                if (a < 1) { msg = "Enter at least ₹1"; return@TextButton }
+                if (utr.length != 12) { msg = "UTR must be 12 digits"; return@TextButton }
                 scope.launch {
                     busy = true
                     try {
                         Backend.requestTopup(a, utr); sent = true
-                        msg = "Request bhej di gayi ✓ Admin ke approve karte hi balance judega."
+                        msg = "Request sent ✓ Your balance will be added once the admin approves it."
                     } catch (e: Exception) { msg = e.message ?: "Error" } finally { busy = false }
                 }
-            }) { Text("Request bhejein") }
+            }) { Text("Submit request") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Close") } }
     )
@@ -251,7 +251,7 @@ fun AdminScreen(onBack: () -> Unit) {
     LaunchedEffect(reload) {
         try {
             list = Backend.pendingTopups()
-            msg = if (list.isEmpty()) "Koi pending request nahi" else ""
+            msg = if (list.isEmpty()) "No pending requests" else ""
         } catch (e: Exception) { msg = "Error: ${e.message}" }
     }
     Column(Modifier.fillMaxSize().padding(16.dp)) {
@@ -262,15 +262,15 @@ fun AdminScreen(onBack: () -> Unit) {
         }
         OutlinedTextField(
             value = upi, onValueChange = { upi = it.trim() }, singleLine = true,
-            label = { Text("Recharge UPI ID (users ko yahi dikhegi)") }, modifier = Modifier.fillMaxWidth()
+            label = { Text("Recharge UPI ID (shown to users)") }, modifier = Modifier.fillMaxWidth()
         )
         Button(enabled = upi.contains("@"), onClick = {
             scope.launch {
-                try { Backend.setUpi(upi); msg = "UPI ID update ho gayi ✓" } catch (e: Exception) { msg = e.message ?: "Error" }
+                try { Backend.setUpi(upi); msg = "UPI ID updated ✓" } catch (e: Exception) { msg = e.message ?: "Error" }
             }
-        }) { Text("UPI ID save karein") }
+        }) { Text("Save UPI ID") }
         Spacer(Modifier.height(8.dp))
-        Text("Bank/UPI app mein UTR match karne ke baad hi Approve dabayein.")
+        Text("Tap Approve only after matching the UTR in your bank/UPI app.")
         if (msg.isNotEmpty()) Text(msg)
         LazyColumn(Modifier.weight(1f)) {
             items(list) { t ->
@@ -317,11 +317,11 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
         if (dest != null) scope.launch {
             busy = true; progress = 0f; savedUri = null; status = "Processing..."
             try {
-                if (Backend.balance() < 1) throw IllegalStateException("Balance kam hai. Pehle wallet recharge karein.")
+                if (Backend.balance() < 1) throw IllegalStateException("Insufficient balance. Please recharge your wallet first.")
                 PdfTools.run(ctx, files.map { it.uri }, dest, if (carbon) level else null, pageNumbers) { progress = it }
                 Backend.change(-1L) // ₹1 sirf merge kamyab hone ke baad katta hai
                 savedUri = dest
-                status = "Saved successfully ✓ (₹1 wallet se kata)"
+                status = "Saved successfully ✓ (₹1 deducted from wallet)"
             } catch (e: Throwable) {
                 status = "Error: ${e.message}"
             } finally { busy = false }
@@ -357,7 +357,7 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(checked = pageNumbers, onCheckedChange = { pageNumbers = it; prefs.edit().putBoolean("page_numbers", it).apply() }, enabled = !busy)
-            Text("Page number likhein (har page ke upar right mein)")
+            Text("Add page numbers (top right of every page)")
         }
         if (busy) { LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth()); Spacer(Modifier.height(8.dp)) }
         if (status.isNotEmpty()) Text(status)
@@ -368,7 +368,7 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
                         Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/pdf")
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     )
-                }.onFailure { status = "PDF kholne ke liye koi PDF viewer app nahi mili" }
+                }.onFailure { status = "No PDF viewer app found to open the file" }
             }, modifier = Modifier.fillMaxWidth()) { Text("Open PDF") }
         }
         Button(

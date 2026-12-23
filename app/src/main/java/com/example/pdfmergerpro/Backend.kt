@@ -48,7 +48,7 @@ object Backend {
         val ur = db.collection("users").document(t.uid)
         db.runTransaction { tx ->
             val st = tx.get(tr).getString("status")
-            if (st != "pending") throw IllegalStateException("Ye request pehle hi process ho chuki hai")
+            if (st != "pending") throw IllegalStateException("This request has already been processed")
             if (approve) {
                 val cur = tx.get(ur).getLong("balance") ?: 0L
                 tx.set(ur, mapOf("balance" to cur + t.amount), SetOptions.merge())
@@ -81,7 +81,7 @@ object Backend {
         val r = ref()
         db.runTransaction { tx ->
             val cur = tx.get(r).getLong("balance") ?: 0L
-            if (cur + delta < 0) throw IllegalStateException("Balance kam hai. Pehle wallet recharge karein.")
+            if (cur + delta < 0) throw IllegalStateException("Insufficient balance. Please recharge your wallet first.")
             tx.set(r, mapOf("balance" to cur + delta), SetOptions.merge())
             null
         }.await()
