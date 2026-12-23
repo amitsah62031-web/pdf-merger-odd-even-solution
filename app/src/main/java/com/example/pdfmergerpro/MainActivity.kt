@@ -60,8 +60,12 @@ fun App() {
     else if (u != null && u.mandatory && !isAdminUser) UpdateScreen(u)
     else if (adminPage == 1) AdminScreen { adminPage = 0 }
     else if (adminPage == 2) AdminUpdateScreen { adminPage = 0 }
+    else if (adminPage == 3) HistoryScreen { adminPage = 0 }
+    else if (adminPage == 4) SupportScreen { adminPage = 0 }
+    else if (adminPage == 5) AdminInfoScreen { adminPage = 0 }
     else if (s == null) Home(
         onPick = { screen = it }, onAdmin = { adminPage = 1 }, onAdminUpdate = { adminPage = 2 },
+        onHistory = { adminPage = 3 }, onSupport = { adminPage = 4 }, onAdminInfo = { adminPage = 5 },
         onLogout = { Backend.logout(); loggedIn = false; update = null }
     )
     else MergeScreen(carbon = s) { screen = null }
@@ -149,13 +153,29 @@ fun AuthScreen(onDone: () -> Unit) {
 }
 
 @Composable
-fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onAdminUpdate: () -> Unit, onLogout: () -> Unit) {
+fun Home(
+    onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onAdminUpdate: () -> Unit,
+    onHistory: () -> Unit, onSupport: () -> Unit, onAdminInfo: () -> Unit, onLogout: () -> Unit
+) {
     var bal by remember { mutableStateOf<Long?>(null) }
     var refresh by remember { mutableStateOf(0) }
     var showRecharge by remember { mutableStateOf(false) }
-    LaunchedEffect(refresh) { bal = runCatching { Backend.balance() }.getOrNull() }
+    var notice by remember { mutableStateOf("") }
+    LaunchedEffect(refresh) {
+        bal = runCatching { Backend.balance() }.getOrNull()
+        notice = runCatching { Backend.getNotice() }.getOrDefault("")
+    }
 
     Column(Modifier.fillMaxSize().padding(24.dp)) {
+        if (notice.isNotBlank()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("📢 Notice", style = MaterialTheme.typography.titleSmall)
+                    Text(notice)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Wallet: ₹${bal ?: "-"}", style = MaterialTheme.typography.titleMedium)
@@ -163,7 +183,7 @@ fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onAdminUpdate: () -> Un
             }
             TextButton(onClick = onLogout) { Text("Logout") }
         }
-        Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
             Image(painterResource(R.drawable.logo), null, Modifier.size(120.dp))
             Spacer(Modifier.height(8.dp))
             Text("PDF Merger Pro", style = MaterialTheme.typography.headlineMedium)
@@ -174,10 +194,15 @@ fun Home(onPick: (Boolean) -> Unit, onAdmin: () -> Unit, onAdminUpdate: () -> Un
             Button(onClick = { onPick(true) }, modifier = Modifier.fillMaxWidth().height(64.dp)) { Text("Merge PDF with Carbon Black") }
             Spacer(Modifier.height(16.dp))
             OutlinedButton(onClick = { showRecharge = true }, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Wallet recharge") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onHistory, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Wallet history") }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onSupport, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Support") }
             if (Backend.email.equals(Config.ADMIN_EMAIL, ignoreCase = true)) {
                 Spacer(Modifier.height(8.dp))
                 TextButton(onClick = onAdmin) { Text("Admin: pending recharge") }
                 TextButton(onClick = onAdminUpdate) { Text("Admin: app update") }
+                TextButton(onClick = onAdminInfo) { Text("Admin: notice & support") }
             }
         }
     }
@@ -338,7 +363,7 @@ fun MergeScreen(carbon: Boolean, onBack: () -> Unit) {
             try {
                 if (Backend.balance() < 1) throw IllegalStateException("Insufficient balance. Please recharge your wallet first.")
                 PdfTools.run(ctx, files.map { it.uri }, dest, if (carbon) level else null, pageNumbers) { progress = it }
-                Backend.change(-1L) // ₹1 sirf merge kamyab hone ke baad katta hai
+                Backend.change(-1L, if (carbon) "Merge PDF with Carbon Black" else "Merge PDF")
                 savedUri = dest
                 status = "Saved successfully ✓ (₹1 deducted from wallet)"
             } catch (e: Throwable) {
@@ -504,5 +529,138 @@ fun AdminUpdateScreen(onBack: () -> Unit) {
             "To remove an update notice, set the version code equal to the installed version. Admin accounts are never blocked by a mandatory update.",
             style = MaterialTheme.typography.bodySmall
         )
+    }
+}
+
+
+fun startSafe(ctx: android.content.Context, i: Intent) { runCatching { ctx.startActivity(i) } }
+
+@Composable
+fun HistoryScreen(onBack: () -> Unit) {
+    var txns by remember { mutableStateOf<List<Backend.Txn>>(emptyList()) }
+    var reqs by remember { mutableStateOf<List<Backend.MyTopup>>(emptyList()) }
+    var msg by remember { mutableStateOf("Loading...") }
+    LaunchedEffect(Unit) {
+        try {
+            txns = Backend.history(); reqs = Backend.myTopups()
+            msg = if (txns.isEmpty() && reqs.isEmpty()) "No transactions yet" else ""
+        } catch (e: Exception) { msg = "Error: ${e.message}" }
+    }
+    val fmt = remember { java.text.SimpleDateFormat("dd MMM yyyy, hh:mm a", java.util.Locale.getDefault()) }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← Back") }
+            Text("Wallet history", style = MaterialTheme.typography.titleMedium)
+        }
+        if (msg.isNotEmpty()) Text(msg)
+        LazyColumn(Modifier.weight(1f)) {
+            if (reqs.isNotEmpty()) {
+                item { Text("Recharge requests", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 8.dp)) }
+                items(reqs) { r ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text("₹${r.amount}   UTR ${r.utr}")
+                            Text(fmt.format(java.util.Date(r.at)), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(r.status.replaceFirstChar { it.uppercase() })
+                    }
+                }
+                item { HorizontalDivider(Modifier.padding(vertical = 8.dp)) }
+            }
+            if (txns.isNotEmpty()) {
+                item { Text("Transactions", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 8.dp)) }
+                items(txns) { t ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.note)
+                            Text(fmt.format(java.util.Date(t.at)), style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(if (t.amount > 0) "+₹${t.amount}" else "-₹${-t.amount}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SupportScreen(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    var info by remember { mutableStateOf<Backend.Support?>(null) }
+    var msg by remember { mutableStateOf("Loading...") }
+    LaunchedEffect(Unit) {
+        try { info = Backend.getSupport(); msg = "" } catch (e: Exception) { msg = "Error: ${e.message}" }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← Back") }
+            Text("Support", style = MaterialTheme.typography.titleMedium)
+        }
+        if (msg.isNotEmpty()) Text(msg)
+        val s = info
+        if (s != null) {
+            if (s.phone.isBlank() && s.whatsapp.isBlank() && s.email.isBlank()) Text("Support details are not available yet.")
+            if (s.phone.isNotBlank()) {
+                Button(onClick = { startSafe(ctx, Intent(Intent.ACTION_DIAL, Uri.parse("tel:${s.phone}"))) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Call: ${s.phone}") }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (s.whatsapp.isNotBlank()) {
+                val d = s.whatsapp.filter(Char::isDigit)
+                val full = if (d.length == 10) "91$d" else d
+                Button(onClick = { startSafe(ctx, Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$full"))) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("WhatsApp: ${s.whatsapp}") }
+                Spacer(Modifier.height(8.dp))
+            }
+            if (s.email.isNotBlank()) {
+                Button(onClick = { startSafe(ctx, Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:${s.email}"))) },
+                    modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Email: ${s.email}") }
+            }
+        }
+    }
+}
+
+@Composable
+fun AdminInfoScreen(onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var notice by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
+    var wa by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var msg by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        notice = runCatching { Backend.getNotice() }.getOrDefault("")
+        runCatching { Backend.getSupport() }.getOrNull()?.let { phone = it.phone; wa = it.whatsapp; email = it.email }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp).verticalScroll(rememberScrollState())) {
+        TextButton(onClick = onBack) { Text("← Back") }
+        Text("Notice board", style = MaterialTheme.typography.titleMedium)
+        Text("Shown at the top of the home screen. Leave empty to hide it.", style = MaterialTheme.typography.bodySmall)
+        OutlinedTextField(value = notice, onValueChange = { notice = it }, minLines = 3,
+            label = { Text("Notice text") }, modifier = Modifier.fillMaxWidth())
+        Button(onClick = {
+            scope.launch {
+                try { Backend.setNotice(notice); msg = "Notice saved ✓" } catch (e: Exception) { msg = e.message ?: "Error" }
+            }
+        }) { Text("Save notice") }
+        Spacer(Modifier.height(16.dp))
+        Text("Support details", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(value = phone, onValueChange = { phone = it }, singleLine = true,
+            label = { Text("Mobile number") }, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+        OutlinedTextField(value = wa, onValueChange = { wa = it }, singleLine = true,
+            label = { Text("WhatsApp number") }, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
+        OutlinedTextField(value = email, onValueChange = { email = it.trim() }, singleLine = true,
+            label = { Text("Support email") }, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
+        Text("Leave a field empty to hide that option.", style = MaterialTheme.typography.bodySmall)
+        Spacer(Modifier.height(8.dp))
+        Button(onClick = {
+            scope.launch {
+                try { Backend.setSupport(Backend.Support(phone, wa, email)); msg = "Support details saved ✓" } catch (e: Exception) { msg = e.message ?: "Error" }
+            }
+        }) { Text("Save support details") }
+        if (msg.isNotEmpty()) { Spacer(Modifier.height(8.dp)); Text(msg) }
     }
 }
