@@ -106,11 +106,22 @@ object PdfTools {
                     else -> Triple(0.0, b.upperRightX - m - w, b.upperRightY - m - size)
                 }
                 PDPageContentStream(doc, page, PDPageContentStream.AppendMode.APPEND, true, true).use { cs ->
+                    cs.saveGraphicsState()
+                    cs.transform(Matrix.getRotateInstance(angle, x, y))
+                    // chhota safed header-box, taaki kaale background par bhi number dikhe
+                    val pad = 5f
+                    cs.setNonStrokingColor(1f, 1f, 1f)
+                    cs.setStrokingColor(0.6f, 0.6f, 0.6f)
+                    cs.setLineWidth(0.5f)
+                    cs.addRect(-pad, -pad, w + 2 * pad, size + 2 * pad - 1f)
+                    cs.fillAndStroke()
+                    cs.setNonStrokingColor(0f, 0f, 0f)
                     cs.beginText()
                     cs.setFont(font, size)
-                    cs.setTextMatrix(Matrix.getRotateInstance(angle, x, y))
+                    cs.newLineAtOffset(0f, 0f)
                     cs.showText(text)
                     cs.endText()
+                    cs.restoreGraphicsState()
                 }
             }
             doc.save(out)
