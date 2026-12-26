@@ -32,6 +32,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { App() } } }
+        Notifier.schedule(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        Notifier.checkNow(this)
     }
 }
 
@@ -45,6 +51,12 @@ fun App() {
     var adminPage by remember { mutableStateOf(0) } // 0 none, 1 recharge requests, 2 app update
     var update by remember { mutableStateOf<Backend.UpdateInfo?>(null) }
     var later by remember { mutableStateOf(false) }
+    val notifPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(loggedIn) {
+        if (loggedIn && android.os.Build.VERSION.SDK_INT >= 33) {
+            notifPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
 
     LaunchedEffect(loggedIn) {
         if (loggedIn && Backend.ready(ctx)) {

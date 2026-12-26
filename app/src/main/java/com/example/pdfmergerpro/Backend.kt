@@ -17,6 +17,7 @@ object Backend {
     val loggedIn get() = auth.currentUser != null
     fun logout() = auth.signOut()
     val email get() = auth.currentUser?.email ?: ""
+    val uid get() = auth.currentUser?.uid ?: ""
 
     data class Topup(val id: String, val uid: String, val email: String, val amount: Long, val utr: String)
 
@@ -57,6 +58,14 @@ object Backend {
         ref().collection("history").orderBy("createdAt", Query.Direction.DESCENDING).limit(100)
             .get().await().documents.map { d ->
                 Txn(d.getLong("amount") ?: 0L, d.getString("note") ?: "", d.getLong("createdAt") ?: 0L)
+            }
+
+    data class UserTopup(val id: String, val amount: Long, val utr: String, val status: String)
+
+    suspend fun myTopupsAll(): List<UserTopup> =
+        db.collection("topups").whereEqualTo("uid", auth.currentUser!!.uid)
+            .get().await().documents.map { d ->
+                UserTopup(d.id, d.getLong("amount") ?: 0L, d.getString("utr") ?: "", d.getString("status") ?: "")
             }
 
     suspend fun myTopups(): List<MyTopup> =
